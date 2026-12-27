@@ -1,0 +1,12 @@
+<resources>
+    <string name="change_grid_size">Change photo size</string>
+    <string name="grid_columns">%1$d per row</string>
+    <string name="update_available">Update to %1$s</string>
+    <string name="update_downloading">Downloading · %1$d%%</string>
+    <string name="update_ready">Install %1$s</string>
+    <string name="update_installing">Installing…</string>
+    <string name="update_retry">Retry update</string>
+    <string name="update_error_network">Couldn’t download the update. Check the connection and retry.</string>
+    <string name="update_error_invalid">The downloaded file didn’t pass verification, so it was discarded.</string>
+    <string name="update_error_install">Android couldn’t install the update. Try again, or install it from GitHub.</string>
+</resources>

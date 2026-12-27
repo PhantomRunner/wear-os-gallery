@@ -1,12 +1,19 @@
 package com.pixelwatchgallery.wear
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -21,12 +28,13 @@ import java.io.File
 internal fun SelectionGallery(
     photos: List<File>, position: WatchPosition, deletion: BatchDeletion,
     onGridPosition: (String?, Int) -> Unit, onDelete: (Set<String>) -> Unit,
-    onResultHandled: () -> Unit, onDone: () -> Unit
+    onResultHandled: () -> Unit, onDone: () -> Unit, onDensity: (Int) -> Unit = {}, initialId: String = ""
 ) {
-    var selected by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
+    var selected by rememberSaveable { mutableStateOf(listOf(initialId).filter { it.isNotEmpty() }) }
     var pending by rememberSaveable { mutableStateOf<List<String>?>(null) }
     var failed by rememberSaveable { mutableIntStateOf(0) }
-    val ids = photos.map { it.nameWithoutExtension }.toSet()
+    val ids = remember(photos) { photos.mapTo(LinkedHashSet<String>()) { it.nameWithoutExtension } }
+    val reducedMotion = rememberReducedMotion()
     val selection = selected.toSet().intersect(ids)
     LaunchedEffect(ids) {
         selected = selection.toList()
@@ -46,34 +54,47 @@ internal fun SelectionGallery(
     }
     // The nav host handles ordinary Back/edge dismissal, returning to the grid underneath.
     BackHandler(enabled = deletion.running) {}
-    GalleryGrid(photos, null, position, onGridPosition,
-        onOpen = { photo ->
-            val id = photo.nameWithoutExtension
-            selected = (if (id in selection) selection - id else selection + id).toList()
-        }, selectedIds = selection, enabled = !deletion.running && pending == null,
-        headerAction = {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                if (failed > 0) Text(pluralStringResource(R.plurals.batch_delete_failed, failed, failed),
-                    color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center,
-                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("batch-delete-error"))
-                TextButton(enabled = !deletion.running && pending == null,
-                    onClick = { selected = (if (selection == ids) emptySet() else ids).toList() },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("select-all")) {
-                    Text(stringResource(if (selection == ids) R.string.deselect_all else R.string.select_all))
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-                    TextButton(enabled = selection.isNotEmpty() && !deletion.running && pending == null,
-                        onClick = { pending = selection.toList() },
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("delete-selected")) {
-                        Text(stringResource(R.string.delete_count, selection.size))
+    Box(Modifier.fillMaxSize()) {
+        GalleryGrid(photos, null, position, onGridPosition, onDensity = onDensity,
+            onOpen = { photo ->
+                val id = photo.nameWithoutExtension
+                selected = (if (id in selection) selection - id else selection + id).toList()
+            }, selectedIds = selection, enabled = !deletion.running && pending == null,
+            headerAction = {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    if (failed > 0) Text(pluralStringResource(R.plurals.batch_delete_failed, failed, failed),
+                        color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("batch-delete-error"))
+                    // One row, so every control is visible above the delete button without scrolling.
+                    Row {
+                        IconButton(enabled = !deletion.running && pending == null,
+                            onClick = { selected = (if (selection == ids) emptySet() else ids).toList() },
+                            modifier = Modifier.size(48.dp).testTag("select-all")) {
+                            Icon(painterResource(R.drawable.ic_select_all),
+                                stringResource(if (selection == ids) R.string.deselect_all else R.string.select_all), Modifier.size(24.dp),
+                                if (selection == ids) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+                        }
+                        IconButton(enabled = !deletion.running, onClick = onDone, modifier = Modifier.size(48.dp).testTag("cancel-selection")) {
+                            Icon(painterResource(R.drawable.ic_close), stringResource(R.string.cancel_selection), Modifier.size(24.dp))
+                        }
                     }
-                    TextButton(enabled = !deletion.running, onClick = onDone,
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("cancel-selection")) {
-                        Text(stringResource(R.string.cancel_selection))
-                    }
                 }
+            })
+        // Stays at the bottom edge while the grid scrolls: no trip back to the header to finish.
+        val motion = if (reducedMotion) 0 else 200
+        // Keep the last count on the button while it slides away.
+        var count by remember { mutableIntStateOf(selection.size) }
+        SideEffect { if (selection.isNotEmpty()) count = selection.size }
+        AnimatedVisibility(selection.isNotEmpty(), Modifier.align(Alignment.BottomCenter),
+            enter = slideInVertically(tween(motion)) { it } + fadeIn(tween(motion)),
+            exit = slideOutVertically(tween(motion)) { it } + fadeOut(tween(motion))) {
+            EdgeButton(enabled = selection.isNotEmpty() && !deletion.running && pending == null,
+                onClick = { pending = selection.toList() }, buttonSize = EdgeButtonSize.Small,
+                modifier = Modifier.testTag("delete-selected")) {
+                Text(stringResource(R.string.delete_count, if (selection.isEmpty()) count else selection.size))
             }
-        })
+        }
+    }
     AlertDialog(visible = pending != null || deletion.running,
         onDismissRequest = { if (!deletion.running) pending = null },
         title = { val count = pending?.size ?: deletion.ids.size

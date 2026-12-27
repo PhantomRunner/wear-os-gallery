@@ -19,11 +19,19 @@ internal data class WatchPosition(
     val destination: GalleryDestination = GalleryDestination.GALLERY,
     val photoId: String? = null,
     val gridAnchorId: String? = null,
-    val gridOffset: Int = 0
+    val gridOffset: Int = 0,
+    val density: Int = DEFAULT_DENSITY
 ) {
     fun resumePhoto(ids: List<String>): String? = photoId?.takeIf { destination == GalleryDestination.VIEWER && it in ids }
     fun gridIndex(ids: List<String>): Int = gridAnchorId?.let { id -> ids.indexOf(id).takeIf { it >= 0 }?.plus(1) } ?: 0
     fun gridOffset(ids: List<String>): Int = if (gridAnchorId == null || gridAnchorId in ids) gridOffset.coerceAtLeast(0) else 0
+
+    companion object {
+        const val DENSITIES = 3
+        const val DEFAULT_DENSITY = 1
+        /** One, two or three photos per row. */
+        val columns: (Int) -> Int = { it + 1 }
+    }
 }
 
 internal data class PositionState(val loaded: Boolean = false, val position: WatchPosition = WatchPosition())
@@ -68,6 +76,8 @@ internal class WatchPositionStore(context: Context, name: String = "gallery_posi
     fun showGallery() = update(false) { it.copy(destination = GalleryDestination.GALLERY) }
     fun saveGrid(anchorId: String?, offset: Int) = update(true) { it.copy(gridAnchorId = anchorId, gridOffset = offset.coerceAtLeast(0)) }
 
+    fun saveDensity(level: Int) = update(true) { it.copy(density = level) }
+
     @Synchronized fun flush() {
         gridSave?.cancel()
         if (state.value.loaded) writes.trySend(Unit)
@@ -107,6 +117,7 @@ internal class WatchPositionStore(context: Context, name: String = "gallery_posi
             put("photo", position.photoId ?: JSONObject.NULL)
             put("anchor", position.gridAnchorId ?: JSONObject.NULL)
             put("offset", position.gridOffset)
+            put("density", position.density)
         }.toString()
 
         internal fun decode(value: String?): WatchPosition = runCatching {
@@ -116,7 +127,9 @@ internal class WatchPositionStore(context: Context, name: String = "gallery_posi
                 require(PhotoProtocol.validId(it))
             }
             WatchPosition(GalleryDestination.valueOf(json.getString("screen")), id("photo"), id("anchor"),
-                json.getInt("offset").also { require(it >= 0) })
+                json.getInt("offset").also { require(it >= 0) },
+                // Absent before 0.6.
+                json.optInt("density", WatchPosition.DEFAULT_DENSITY).coerceIn(0, WatchPosition.DENSITIES - 1))
         }.getOrDefault(WatchPosition())
     }
 }

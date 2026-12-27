@@ -24,7 +24,7 @@ class SelectionGalleryTest {
                 onDelete = { requests += it }, onResultHandled = { deletion.value = BatchDeletion() }, onDone = {})
         } }
         compose.onNodeWithTag("select-all").performScrollTo().performClick()
-        compose.onNodeWithTag("delete-selected").performScrollTo().performClick()
+        compose.onNodeWithTag("delete-selected").performClick()
         compose.onNodeWithTag("confirm-delete-selected").performScrollTo().performClick()
         assertEquals(setOf("a", "b"), requests.single())
         compose.runOnIdle {
@@ -36,7 +36,7 @@ class SelectionGalleryTest {
         compose.onNodeWithTag("grid-photo-b").assertIsOn()
         compose.onNodeWithTag("grid-photo-new").assertIsOff()
         compose.onNodeWithTag("gallery-grid").performScrollToIndex(0)
-        compose.onNodeWithTag("delete-selected").performScrollTo().performClick()
+        compose.onNodeWithTag("delete-selected").performClick()
         compose.onNodeWithTag("confirm-delete-selected").performScrollTo().performClick()
         assertEquals(setOf("b"), requests.last())
     }
@@ -49,7 +49,7 @@ class SelectionGalleryTest {
                 onDelete = { requests++; state.value = BatchDeletion(it, running = true) }, onResultHandled = {}, onDone = {})
         } }
         compose.onNodeWithTag("select-all").performScrollTo().performClick()
-        compose.onNodeWithTag("delete-selected").performScrollTo().performClick()
+        compose.onNodeWithTag("delete-selected").performClick()
         compose.onNodeWithTag("confirm-delete-selected").performScrollTo().performClick()
         compose.onNodeWithTag("deleting-photos").assertTextEquals("Deleting 0 of 1…")
         compose.onNodeWithTag("confirm-delete-selected").assertDoesNotExist()

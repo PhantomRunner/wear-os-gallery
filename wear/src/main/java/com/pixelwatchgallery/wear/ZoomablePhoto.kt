@@ -14,6 +14,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -32,15 +33,18 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.wear.compose.foundation.requestFocusOnHierarchyActive
 import java.io.File
 import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
 @Composable
-internal fun ZoomablePhoto(file: File, zoom: PhotoZoomState, actionLabel: String, onPhotoTap: () -> Unit) {
+internal fun ZoomablePhoto(file: File, zoom: PhotoZoomState, actionLabel: String, reducedMotion: Boolean,
+    modifier: Modifier = Modifier, onPhotoTap: () -> Unit) {
+    val scope = rememberCoroutineScope()
     val tap by rememberUpdatedState(onPhotoTap)
     val zoomLabel = stringResource(R.string.toggle_photo_zoom)
     val zoomed by remember(zoom) { derivedStateOf { zoom.isZoomed } }
     var allowPan by remember { mutableStateOf(true) }
     val transform = rememberTransformableState { scale, pan, _ -> zoom.transform(scale, pan) }
-    Box(Modifier.fillMaxSize().clipToBounds().testTag("zoomable-photo")
+    Box(modifier.fillMaxSize().clipToBounds().testTag("zoomable-photo")
         // Follow the pager's active page so rotary focus survives swipes and zoom changes.
         .requestFocusOnHierarchyActive().focusable()
         .onSizeChanged(zoom::updateViewport)
@@ -58,9 +62,11 @@ internal fun ZoomablePhoto(file: File, zoom: PhotoZoomState, actionLabel: String
                 while (event.changes.any { it.pressed })
             }
         }
-        .pointerInput(zoom) {
+        .pointerInput(zoom, reducedMotion) {
             // Holding a finger pauses the controls timer; releasing that hold is not a tap.
-            detectTapGestures(onTap = { tap() }, onDoubleTap = { zoom.toggle(it) }, onLongPress = {})
+            detectTapGestures(onTap = { tap() }, onDoubleTap = { at ->
+                if (reducedMotion) zoom.toggle(at) else scope.launch { zoom.animateToggle(at) }
+            }, onLongPress = {})
         }
         .transformable(transform, canPan = { zoom.isZoomed && allowPan }, lockRotationOnZoomPan = true)) {
         LocalPhoto(file, Modifier.fillMaxSize().graphicsLayer {

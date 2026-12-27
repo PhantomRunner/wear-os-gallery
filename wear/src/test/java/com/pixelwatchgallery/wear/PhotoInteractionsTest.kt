@@ -82,4 +82,21 @@ class PhotoInteractionsTest {
         assertEquals(1f, zoom.scale, 0f)
         assertEquals(Offset.Zero, zoom.offset)
     }
+
+    @Test fun crownZoomIsSymmetricAndIgnoresNoise() {
+        assertEquals(1.2f, crownZoomFactor(32f, 32f), 0.001f)
+        assertEquals(1f, crownZoomFactor(32f, 32f) * crownZoomFactor(-32f, 32f), 0.001f)
+        assertEquals(1f, crownZoomFactor(Float.NaN, 32f), 0f)
+        assertEquals(2f, crownZoomFactor(10_000f, 32f), 0f)
+    }
+
+    @Test fun crownReturningToFitDoesNotSpillIntoPaging() {
+        val mode = CrownModeLatch()
+        assertFalse(mode.zooms(false, 0))
+        assertTrue(mode.zooms(true, 1000))
+        assertTrue(mode.zooms(false, 1100))
+        assertTrue(mode.zooms(false, 1350))
+        assertFalse(mode.zooms(false, 1700))
+        assertFalse(mode.zooms(false, 1750))
+    }
 }

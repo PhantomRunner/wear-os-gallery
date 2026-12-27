@@ -1,5 +1,8 @@
 package com.pixelwatchgallery.wear
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -7,8 +10,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.util.lerp
 import kotlin.math.abs
+import kotlin.math.pow
 
 internal const val MAX_PHOTO_ZOOM = 3f
 internal const val DOUBLE_TAP_ZOOM = 2.5f
@@ -37,6 +43,26 @@ internal class CrownPhotoStepper(private val threshold: Float) {
     }
 }
 
+/** One paging detent changes the zoom by a fifth, so fit to maximum takes about six. */
+internal fun crownZoomFactor(delta: Float, threshold: Float): Float =
+    if (delta.isFinite() && threshold > 0f) 1.2f.pow(delta / threshold).coerceIn(0.5f, 2f) else 1f
+
+/**
+ * Decides what the crown does: zoom while the photo is enlarged, otherwise change photo. A turn that
+ * brings the photo back to fit keeps zooming until the crown rests, so it cannot spill into paging.
+ */
+internal class CrownModeLatch {
+    private var lastEvent: Long? = null
+    private var zooming = false
+
+    fun zooms(isZoomed: Boolean, timeMillis: Long): Boolean {
+        val sameTurn = lastEvent.let { it != null && timeMillis - it in 0..300 }
+        zooming = isZoomed || (zooming && sameTurn)
+        lastEvent = timeMillis
+        return zooming
+    }
+}
+
 internal fun boundedPhotoPan(offset: Offset, scale: Float, viewport: IntSize, image: Size): Offset {
     if (scale <= 1f || viewport.width == 0 || viewport.height == 0) return Offset.Zero
     val width = if (image.width > 0) image.width else viewport.width.toFloat()
@@ -55,6 +81,8 @@ internal class PhotoZoomState {
         private set
     private var viewport = IntSize.Zero
     private var image = Size.Zero
+    // Any new gesture outdates a running double-tap animation.
+    private var revision = 0
     val isZoomed: Boolean get() = scale > 1.01f
 
     fun updateViewport(size: IntSize) { viewport = size; clamp() }
@@ -62,6 +90,7 @@ internal class PhotoZoomState {
 
     fun transform(zoomChange: Float, pan: Offset) {
         if (!zoomChange.isFinite() || zoomChange <= 0 || !pan.x.isFinite() || !pan.y.isFinite()) return
+        revision++
         val next = (scale * zoomChange).coerceIn(1f, MAX_PHOTO_ZOOM)
         offset = boundedPhotoPan(offset * (next / scale) + pan, next, viewport, image)
         scale = if (abs(next - 1f) < 0.01f) 1f else next
@@ -69,11 +98,32 @@ internal class PhotoZoomState {
     }
 
     fun toggle(at: Offset = Offset(viewport.width / 2f, viewport.height / 2f)) {
+        revision++
         if (isZoomed) reset() else {
             scale = DOUBLE_TAP_ZOOM
-            val center = Offset(viewport.width / 2f, viewport.height / 2f)
-            offset = boundedPhotoPan((center - at) * (scale - 1f), scale, viewport, image)
+            offset = zoomedOffset(at, DOUBLE_TAP_ZOOM)
         }
+    }
+
+    /** Grows from the tapped point, which stays under the finger, and stops without overshoot. */
+    suspend fun animateToggle(at: Offset) {
+        val fromScale = scale
+        val fromOffset = offset
+        val toScale = if (isZoomed) 1f else DOUBLE_TAP_ZOOM
+        val toOffset = if (isZoomed) Offset.Zero else zoomedOffset(at, DOUBLE_TAP_ZOOM)
+        val started = ++revision
+        animate(0f, 1f, animationSpec = tween(250, easing = FastOutSlowInEasing)) { fraction, _ ->
+            if (revision != started) return@animate
+            if (fraction == 1f && toScale == 1f) reset() else {
+                scale = lerp(fromScale, toScale, fraction)
+                offset = boundedPhotoPan(lerp(fromOffset, toOffset, fraction), scale, viewport, image)
+            }
+        }
+    }
+
+    private fun zoomedOffset(at: Offset, target: Float): Offset {
+        val center = Offset(viewport.width / 2f, viewport.height / 2f)
+        return boundedPhotoPan((center - at) * (target - 1f), target, viewport, image)
     }
 
     private fun clamp() { offset = boundedPhotoPan(offset, scale, viewport, image) }

@@ -21,6 +21,7 @@ data class GalleryState(val photos: List<File> = emptyList(), val loaded: Boolea
 class PhotoRepository internal constructor(context: Context) {
     // Lazily initialized only by IO operations, never during composition.
     private val store by lazy { AtomicPhotoStore(File(context.filesDir, "photos")) }
+    internal val previews by lazy { PhotoPreviews(File(context.cacheDir, "previews")) }
     private val mutableState = MutableStateFlow(GalleryState())
     val state = mutableState.asStateFlow()
     // Serialize each filesystem operation together with publication of its resulting snapshot.
@@ -55,7 +56,12 @@ class PhotoRepository internal constructor(context: Context) {
     suspend fun refresh() = withContext(Dispatchers.IO) {
         mutationLock.withLock {
             if (indexed) return@withLock
-            try { mutableState.value = GalleryState(store.list(), loaded = true); indexed = true }
+            try {
+                val photos = store.list()
+                mutableState.value = GalleryState(photos, loaded = true)
+                indexed = true
+                previews.retain(photos.mapTo(HashSet()) { it.nameWithoutExtension })
+            }
             catch (e: Exception) {
                 mutableState.value = mutableState.value.copy(loaded = true)
                 throw e
@@ -71,10 +77,14 @@ class PhotoRepository internal constructor(context: Context) {
                 indexed = true
             }
         }
+        // Prepare the screen-sized copy now, while the radio is awake, not during the first scroll.
+        mutableState.value.photos.firstOrNull { it.nameWithoutExtension == id }?.let { previews.get(it) }
+        Unit
     }
     suspend fun delete(id: String) = withContext(Dispatchers.IO) {
         mutationLock.withLock {
             store.delete(id)
+            previews.delete(id)
             mutableState.value = GalleryState(store.list(), loaded = true)
             indexed = true
         }
@@ -86,7 +96,7 @@ class PhotoRepository internal constructor(context: Context) {
             val failures = mutableMapOf<String, String>()
             try {
                 ids.forEachIndexed { index, id ->
-                    try { store.delete(id); deleted += id }
+                    try { store.delete(id); previews.delete(id); deleted += id }
                     catch (e: Exception) {
                         if (e is CancellationException) throw e
                         failures[id] = e.message.orEmpty()

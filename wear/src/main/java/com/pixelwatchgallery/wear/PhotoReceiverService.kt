@@ -19,6 +19,8 @@ class PhotoReceiverService : WearableListenerService() {
     override fun onDataChanged(events: DataEventBuffer) {
         // The callback is already off main. Keep the service bound until the files and ACKs finish.
         runBlocking(Dispatchers.IO) {
+            // The same for every photo in a delivery, so ask Play services once.
+            var localNodeId: String? = null
             for (event in events) {
                 if (event.type != DataEvent.TYPE_CHANGED) continue
                 val item = event.dataItem
@@ -27,8 +29,10 @@ class PhotoReceiverService : WearableListenerService() {
                 var attempt = ""
                 val failure = try {
                     val map = DataMapItem.fromDataItem(item).dataMap
-                    val localNode = withTimeout(15_000) { Wearable.getNodeClient(this@PhotoReceiverService).localNode.await() }
-                    if (map.getString("receiver") != localNode.id) continue
+                    val receiver = localNodeId ?: withTimeout(15_000) {
+                        Wearable.getNodeClient(this@PhotoReceiverService).localNode.await().id
+                    }.also { localNodeId = it }
+                    if (map.getString("receiver") != receiver) continue
                     require(map.getString(PhotoProtocol.ID) == id) { "Transfer identifier mismatch." }
                     attempt = map.getString(PhotoProtocol.ATTEMPT).orEmpty()
                     val repository = PhotoRepository.get(applicationContext)

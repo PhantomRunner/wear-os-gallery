@@ -1,5 +1,6 @@
 package com.pixelwatchgallery.mobile
 
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -48,5 +49,12 @@ class PhoneGalleryStateTest {
         val state = PhoneGalleryState(listOf(photo(TransferState.IDLE), photo(TransferState.IDLE),
             photo(TransferState.FAILED), photo(TransferState.QUEUED), photo(TransferState.CONFIRMED)))
         assertEquals(2, state.readyCount)
+    }
+
+    @Test fun columnsFollowWindowWidthAndDensity() {
+        assertEquals(listOf(2, 3, 4), (0..2).map { photoColumns(412.dp, it, largeText = false) })
+        assertEquals(1, photoColumns(320.dp, 0, largeText = true))
+        assertTrue(photoColumns(1000.dp, 0, largeText = false) > 4)
+        assertEquals(1, photoColumns(60.dp, 0, largeText = false))
     }
 }

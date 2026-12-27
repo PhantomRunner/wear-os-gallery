@@ -80,7 +80,8 @@ class TransferRepository internal constructor(private val context: Context) {
     fun select(uris: List<Uri>) { scope.launch {
         ready.join()
         try {
-            val additions = uris.distinct().filter { uri -> photos.value.none { it.uri == uri.toString() && it.state != TransferState.CONFIRMED } }
+            val pending = photos.value.filter { it.state != TransferState.CONFIRMED }.mapTo(HashSet()) { it.uri }
+            val additions = uris.distinct().filter { it.toString() !in pending }
                 .map { uri ->
                     runCatching { context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
                     var size: Long? = null
@@ -99,13 +100,18 @@ class TransferRepository internal constructor(private val context: Context) {
         } catch (e: Exception) { mutableNotice.value = "Could not save the selection: ${e.message}" }
     } }
 
-    fun remove(id: String) { scope.launch {
+    fun remove(id: String) = remove(setOf(id))
+
+    /** Photos still on their way to the watch stay, whatever was selected. */
+    fun remove(ids: Set<String>) { scope.launch {
         ready.join()
-        val photo = photos.value.firstOrNull { it.id == id } ?: return@launch
-        if (photo.state.isActive || photo.state == TransferState.QUEUED || busy.value) return@launch
+        if (busy.value) return@launch
         runCatching {
-            edit { list -> list.filterNot { it.id == id } }
-            File(outbox, id).delete()
+            val removed = mutableListOf<String>()
+            edit { list -> list.filterNot { photo ->
+                (photo.id in ids && !photo.state.isActive && photo.state != TransferState.QUEUED).also { if (it) removed += photo.id }
+            } }
+            removed.forEach { File(outbox, it).delete() }
         }.onFailure { mutableNotice.value = "Could not remove selection: ${it.message}" }
     } }
 
@@ -133,6 +139,7 @@ class TransferRepository internal constructor(private val context: Context) {
 
     fun sendPending() = send(null, newBatch = true)
     fun retry(id: String) = send(listOf(id), newBatch = false)
+    fun retry(ids: Set<String>) = send(ids.toList(), newBatch = false)
     fun dismissNotice() { mutableNotice.value = null }
 
     private fun send(requested: List<String>?, newBatch: Boolean) { scope.launch {
@@ -151,8 +158,7 @@ class TransferRepository internal constructor(private val context: Context) {
             // Unknown provider sizes never require reading an image into RAM.
             val prepared = ids.filter { prepareOne(it) }
             if (prepared.isEmpty()) return@launch
-            prepared.forEach { id -> update(id) { if (it.state == TransferState.CONFIRMED) it else it.copy(
-                state = TransferState.WAITING_FOR_WATCH, detail = "Checking watch connection…") } }
+            updateUnconfirmed(prepared) { it.copy(state = TransferState.WAITING_FOR_WATCH, detail = "Checking watch connection…") }
             check(GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(context) == ConnectionResult.SUCCESS) {
                 "Google Play services is unavailable. Install or update it, then retry."
             }
@@ -160,13 +166,13 @@ class TransferRepository internal constructor(private val context: Context) {
                 Wearable.getCapabilityClient(context).getCapability(PhotoProtocol.CAPABILITY, CapabilityClient.FILTER_REACHABLE).await().nodes
             }
             check(nodes.isNotEmpty()) { "Watch app not reachable. Open Pixel Watch Gallery on your paired watch, connect the devices, then retry." }
-            prepared.forEach { id -> update(id) { if (it.state == TransferState.CONFIRMED) it else it.copy(
-                state = TransferState.SENDING, detail = "Ready · original file prepared") } }
-            for (id in prepared) sendOne(id, nodes)
+            updateUnconfirmed(prepared) { it.copy(state = TransferState.SENDING, detail = "Ready · original file prepared") }
+            val localNode = withTimeout(15_000) { Wearable.getNodeClient(context).localNode.await().id }
+            for (id in prepared) sendOne(id, nodes, localNode)
         } catch (e: Exception) {
             mutableNotice.value = e.message ?: "Could not start transfer. Check storage and the watch connection."
             val targets = requested ?: photos.value.filter { it.state.isActive }.map { it.id }
-            targets.forEach { fail(it, e) }
+            fail(targets, e)
         } finally { mutableBusy.value = false; sendMutex.unlock() }
     } }
 
@@ -200,7 +206,7 @@ class TransferRepository internal constructor(private val context: Context) {
         } catch (e: Exception) { fail(id, e); false }
     }
 
-    private suspend fun sendOne(id: String, nodes: Set<com.google.android.gms.wearable.Node>) {
+    private suspend fun sendOne(id: String, nodes: Set<com.google.android.gms.wearable.Node>, localNode: String) {
         val original = photos.value.firstOrNull { it.id == id } ?: return
         if (original.state == TransferState.CONFIRMED) return
         try {
@@ -208,8 +214,7 @@ class TransferRepository internal constructor(private val context: Context) {
                 else nodes.sortedWith(compareByDescending<com.google.android.gms.wearable.Node> { it.isNearby }.thenBy { it.id }).firstOrNull()
             checkNotNull(node) { "The original watch is not reachable. Connect it and retry." }
             val attempt = original.attempt
-            val localNode = withTimeout(15_000) { Wearable.getNodeClient(context).localNode.await() }
-            val dataUri = Uri.Builder().scheme("wear").authority(localNode.id).path(PhotoProtocol.PREFIX + id).build()
+            val dataUri = Uri.Builder().scheme("wear").authority(localNode).path(PhotoProtocol.PREFIX + id).build()
             update(id) { if (it.state == TransferState.CONFIRMED) it else it.copy(state = TransferState.SENDING,
                 node = node.id, attempt = attempt, dataUri = dataUri.toString(), detail = "Submitting original image…") }
             if (photos.value.firstOrNull { it.id == id }?.state == TransferState.CONFIRMED) return
@@ -233,9 +238,11 @@ class TransferRepository internal constructor(private val context: Context) {
         } catch (e: Exception) { fail(id, e) }
     }
 
-    private fun fail(id: String, error: Exception) {
-        runCatching { update(id) {
-            if (it.state == TransferState.CONFIRMED) it else it.copy(state = TransferState.FAILED,
+    private fun fail(id: String, error: Exception) = fail(listOf(id), error)
+
+    private fun fail(ids: List<String>, error: Exception) {
+        runCatching { updateUnconfirmed(ids) {
+            it.copy(state = TransferState.FAILED,
                 detail = if (error is kotlinx.coroutines.TimeoutCancellationException) "Connection timed out; delivery is unconfirmed. Connect the watch and retry."
                     else error.message ?: "Transfer failed. Check the connection and retry.")
         } }.onFailure { mutableNotice.value = "Could not save transfer status. Check phone storage and reopen the app." }
@@ -264,6 +271,11 @@ class TransferRepository internal constructor(private val context: Context) {
     }
 
     @Synchronized private fun update(id: String, transform: (TransferPhoto) -> TransferPhoto) = edit { list -> list.map { if (it.id == id) transform(it) else it } }
+    /** Every edit rewrites and syncs the journal, so a whole batch changes state in one write. */
+    @Synchronized private fun updateUnconfirmed(ids: Collection<String>, transform: (TransferPhoto) -> TransferPhoto) {
+        val changing = ids.toHashSet()
+        if (changing.isNotEmpty()) edit { list -> list.map { if (it.id in changing && it.state != TransferState.CONFIRMED) transform(it) else it } }
+    }
     @Synchronized private fun edit(transform: (List<TransferPhoto>) -> List<TransferPhoto>) = editBatch(mutableBatch.value, transform)
     @Synchronized private fun editBatch(batch: TransferBatch?, transform: (List<TransferPhoto>) -> List<TransferPhoto>) {
         val next = transform(mutablePhotos.value)

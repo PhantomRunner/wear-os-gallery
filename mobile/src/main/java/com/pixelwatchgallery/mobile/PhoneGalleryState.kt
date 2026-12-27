@@ -8,11 +8,17 @@ internal data class PhoneGalleryState(
     val notice: String? = null,
     val transferId: String? = null
 ) {
-    val selected get() = photos.filter { it.state != TransferState.CONFIRMED }
-    val sent get() = photos.filter { it.state == TransferState.CONFIRMED }
-    val readyCount get() = photos.count { it.state == TransferState.IDLE }
-    val awaitingReceipt get() = selected.any { it.state == TransferState.QUEUED }
+    // Read many times per composition, so split the list once per state.
+    val selected: List<TransferPhoto>
+    val sent: List<TransferPhoto>
+    init {
+        val (confirmed, pending) = photos.partition { it.state == TransferState.CONFIRMED }
+        sent = confirmed
+        selected = pending
+    }
+    val readyCount = selected.count { it.state == TransferState.IDLE }
+    val awaitingReceipt = selected.any { it.state == TransferState.QUEUED }
     val showSendBar get() = readyCount > 0 || busy || awaitingReceipt
-    fun canRetry(photo: TransferPhoto) = !busy && photo.state in setOf(TransferState.FAILED, TransferState.QUEUED)
+    fun canRetry(photo: TransferPhoto) = !busy && (photo.state == TransferState.FAILED || photo.state == TransferState.QUEUED)
     fun canRemove(photo: TransferPhoto) = !busy && !photo.state.isActive && photo.state != TransferState.QUEUED
 }

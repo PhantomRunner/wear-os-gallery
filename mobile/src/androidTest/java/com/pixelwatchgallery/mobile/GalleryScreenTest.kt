@@ -11,11 +11,16 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.pixelwatchgallery.shared.update.UpdateError
+import com.pixelwatchgallery.shared.update.UpdatePhase
+import com.pixelwatchgallery.shared.update.UpdateState
 import java.io.File
 import org.junit.Assert.*
 import org.junit.Before
@@ -25,6 +30,7 @@ import org.junit.runner.RunWith
 
 /** Presentation fixtures only: these tests never modify the transfer journal or contact a watch. */
 @RunWith(AndroidJUnit4::class)
+@OptIn(ExperimentalTestApi::class)
 class GalleryScreenTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
@@ -122,7 +128,7 @@ class GalleryScreenTest {
         val progress = TransferBatch("batch", listOf(BatchPhoto(preparing.id, null, preparing.state))).progress
         show(PhoneGalleryState(listOf(preparing), progress, busy = true))
         compose.onNodeWithTag("transfer-indeterminate").assertIsDisplayed()
-        compose.onNodeWithText("Size unknown").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Size unknown", substring = true).performScrollTo().assertIsDisplayed()
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Preview unavailable").fetchSemanticsNodes().isNotEmpty() }
         compose.onAllNodesWithText("Preview unavailable").onFirst().assertIsDisplayed()
     }
@@ -152,13 +158,164 @@ class GalleryScreenTest {
         compose.onNodeWithText("1 photo couldn’t be sent. Retry from Selected.").assertIsDisplayed()
         compose.onNodeWithTag("tab-sent").performClick()
         compose.onNodeWithTag("transfer-summary").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Show transfer details").performClick()
+        // A failure opens its own details.
         compose.onNodeWithText("Progress updates when your watch confirms receipt.").assertIsDisplayed()
         compose.runOnIdle { value.value = state(listOf(first, second.copy(state = TransferState.CONFIRMED))) }
         compose.onNodeWithText("Delivered to your watch").assertIsDisplayed()
         compose.onNodeWithText("2 of 2 received").assertIsDisplayed()
         compose.onNodeWithText("100% confirmed").assertIsDisplayed()
         compose.onNodeWithText("1 photo couldn’t be sent. Retry from Selected.").assertDoesNotExist()
+    }
+
+    private fun photos(count: Int) = List(count) { photo("p$it") }
+
+    private fun width(id: String) = compose.onNodeWithTag("photo-$id").fetchSemanticsNode().boundsInRoot.width
+
+    @Test fun pinchAndButtonAndKeysChangeDensityAndReportIt() {
+        val reported = mutableListOf<Int>()
+        compose.setContent { GalleryTheme {
+            GalleryScreen(PhoneGalleryState(photos(40)), {}, {}, {}, {}, onDensity = { reported += it })
+        } }
+        val large = width("p0")
+        compose.onNodeWithTag("photo-grid").performTouchInput {
+            pinch(start0 = Offset(centerX, centerY - 300f), end0 = Offset(centerX, centerY - 180f),
+                start1 = Offset(centerX, centerY + 300f), end1 = Offset(centerX, centerY + 180f), durationMillis = 400)
+        }
+        compose.waitForIdle()
+        assertEquals(listOf(1), reported)
+        compose.onNodeWithTag("photo-details").assertDoesNotExist()
+        compose.onNodeWithTag("photo-grid").performScrollToIndex(0)
+        assertTrue(width("p0") < large)
+        compose.onNodeWithTag("grid-density").performClick()
+        // A real key press leaves touch mode first; only then may a photo hold focus.
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+        compose.waitForIdle()
+        compose.onNodeWithTag("photo-p0").requestFocus().assertIsFocused().performKeyInput { pressKey(Key.Equals) }
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(true)
+        compose.onNodeWithTag("grid-density").performClick()
+        compose.onNodeWithTag("grid-density").performClick()
+        assertEquals(listOf(1, 2, 1, 2, 0), reported)
+    }
+
+    @Test fun pinchKeepsThePhotoUnderTheFingers() {
+        compose.setContent { GalleryTheme { GalleryScreen(PhoneGalleryState(photos(60)), {}, {}, {}, {}, initialDensity = 1) } }
+        compose.onNodeWithTag("photo-grid").performScrollToIndex(25)
+        val focus = compose.onNodeWithTag("photo-grid").fetchSemanticsNode().boundsInRoot.center
+        val held = photos(60).first { p ->
+            compose.onAllNodesWithTag("photo-${p.id}").fetchSemanticsNodes().any { it.boundsInRoot.inflate(9f).contains(focus) }
+        }.id
+        compose.onNodeWithTag("photo-grid").performTouchInput {
+            pinch(start0 = Offset(centerX, centerY - 300f), end0 = Offset(centerX, centerY - 190f),
+                start1 = Offset(centerX, centerY + 300f), end1 = Offset(centerX, centerY + 190f), durationMillis = 400)
+        }
+        val after = compose.onNodeWithTag("photo-$held").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue("$after drifted from $focus", focus.y in (after.top - 24f)..(after.bottom + 24f))
+    }
+
+    @Test fun reducedMotionSettlesThePinchAtOnce() {
+        try {
+            setAnimatorScale("0")
+            compose.setContent { GalleryTheme { GalleryScreen(PhoneGalleryState(photos(40)), {}, {}, {}, {}) } }
+            compose.waitForIdle()
+            compose.mainClock.autoAdvance = false
+            compose.onNodeWithTag("photo-grid").performTouchInput {
+                pinch(start0 = Offset(centerX, centerY - 300f), end0 = Offset(centerX, centerY - 180f),
+                    start1 = Offset(centerX, centerY + 300f), end1 = Offset(centerX, centerY + 180f), durationMillis = 400)
+            }
+            compose.mainClock.advanceTimeByFrame(); compose.mainClock.advanceTimeByFrame()
+            val early = settledSizes()
+            compose.mainClock.autoAdvance = true
+            compose.waitForIdle()
+            assertEquals(settledSizes(), early)
+        } finally {
+            compose.mainClock.autoAdvance = true
+            setAnimatorScale("1")
+        }
+    }
+
+    private fun settledSizes() = compose.onAllNodes(hasTestTagPrefix("photo-p")).fetchSemanticsNodes()
+        .map { it.boundsInRoot.width.toInt() to it.boundsInRoot.left.toInt() }
+
+    private fun hasTestTagPrefix(prefix: String) = SemanticsMatcher("tag starts with $prefix") {
+        it.config.getOrElseNullable(androidx.compose.ui.semantics.SemanticsProperties.TestTag) { null }?.startsWith(prefix) == true
+    }
+
+    private fun setAnimatorScale(value: String) {
+        InstrumentationRegistry.getInstrumentation().uiAutomation
+            .executeShellCommand("settings put global animator_duration_scale $value").close()
+        compose.waitUntil(5_000) { android.provider.Settings.Global.getFloat(
+            context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == value.toFloat() }
+    }
+
+    @Test fun holdingSelectsAndBarActsOnlyOnEligiblePhotos() {
+        val retried = mutableListOf<Set<String>>()
+        val removed = mutableListOf<Set<String>>()
+        compose.setContent { GalleryTheme {
+            GalleryScreen(PhoneGalleryState(listOf(photo("ready"), photo("failed", TransferState.FAILED), photo("queued", TransferState.QUEUED))),
+                {}, {}, {}, {}, onRetryMany = { retried += it }, onRemoveMany = { removed += it }, initialDensity = 1)
+        } }
+        val before = compose.onNodeWithTag("photo-failed").fetchSemanticsNode().boundsInRoot.top
+        compose.onNodeWithTag("photo-ready").performTouchInput { longClick() }
+        compose.onNodeWithText("1 selected").assertIsDisplayed()
+        assertEquals("grid moved when selection began", before, compose.onNodeWithTag("photo-failed").fetchSemanticsNode().boundsInRoot.top, 2f)
+        compose.onNodeWithTag("photo-failed").performClick()
+        compose.onNodeWithTag("photo-queued").performClick()
+        capture("selection")
+        compose.onNodeWithTag("remove-picked").assertTextEquals("Remove · 2").performClick()
+        assertEquals(listOf(setOf("ready", "failed")), removed)
+        compose.onNodeWithTag("photo-failed").performTouchInput { longClick() }
+        compose.onNodeWithTag("retry-picked").performClick()
+        assertEquals(listOf(setOf("failed")), retried)
+        compose.onNodeWithTag("photo-ready").performTouchInput { longClick() }
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.onNodeWithTag("selection-bar").assertDoesNotExist()
+        compose.onNodeWithTag("photo-ready").performClick()
+        compose.onNodeWithTag("photo-details").assertIsDisplayed()
+    }
+
+    @Test fun capsuleRowStaysPutWhileDetailsUnfoldAndGalleryGivesWay() {
+        val queued = photo("queued", TransferState.QUEUED)
+        show(PhoneGalleryState(listOf(queued), TransferBatch("batch", listOf(BatchPhoto(queued.id, queued.sizeBytes, queued.state))).progress))
+        val title = compose.onNodeWithText("0 of 1 received").fetchSemanticsNode().boundsInRoot.top
+        val grid = compose.onNodeWithTag("photo-grid").fetchSemanticsNode().boundsInRoot.top
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithContentDescription("Show transfer details").performClick()
+        compose.mainClock.advanceTimeBy(200)
+        val halfway = compose.onNodeWithTag("photo-grid").fetchSemanticsNode().boundsInRoot.top
+        compose.mainClock.advanceTimeBy(1_000)
+        val open = compose.onNodeWithTag("photo-grid").fetchSemanticsNode().boundsInRoot.top
+        assertTrue("$grid < $halfway < $open", grid < halfway && halfway < open)
+        assertEquals(title, compose.onNodeWithText("0 of 1 received").fetchSemanticsNode().boundsInRoot.top, 0.5f)
+        // Reversing halfway returns to the same resting place.
+        compose.onNodeWithContentDescription("Hide transfer details").performClick()
+        compose.mainClock.advanceTimeBy(100)
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        assertEquals(grid, compose.onNodeWithTag("photo-grid").fetchSemanticsNode().boundsInRoot.top, 0.5f)
+    }
+
+    @Test fun updateCapsuleOffersOneStepAtATimeAndStaysQuietOtherwise() {
+        var taps = 0
+        val update = mutableStateOf(UpdateState(UpdatePhase.CURRENT))
+        val screen = mutableStateOf(PhoneGalleryState(photos(4)))
+        compose.setContent { GalleryTheme {
+            GalleryScreen(screen.value, {}, {}, {}, {}, update = update.value, onUpdate = { taps++ })
+        } }
+        compose.onNodeWithTag("update-capsule").assertDoesNotExist()
+        compose.runOnIdle { update.value = UpdateState(UpdatePhase.AVAILABLE, "0.7", 1_700_000) }
+        compose.onNodeWithText("Download").performClick()
+        compose.runOnIdle { update.value = UpdateState(UpdatePhase.DOWNLOADING, "0.7", 1_700_000, 850_000) }
+        compose.onNodeWithText("Downloading · 50%", substring = true).assertIsDisplayed()
+        compose.onNodeWithTag("update-action").assertDoesNotExist()
+        compose.runOnIdle { update.value = UpdateState(UpdatePhase.READY, "0.7", 1_700_000) }
+        capture("update")
+        compose.onNodeWithText("Install").performClick()
+        compose.runOnIdle { update.value = UpdateState(UpdatePhase.FAILED, "0.7", 1_700_000, error = UpdateError.INVALID) }
+        compose.onNodeWithText("The downloaded file didn’t pass verification, so it was discarded.").assertIsDisplayed()
+        assertEquals(2, taps)
+        // Never interrupt a transfer with an update.
+        compose.runOnIdle { screen.value = screen.value.copy(busy = true) }
+        compose.onNodeWithTag("update-capsule").assertDoesNotExist()
     }
 
     @Test fun capturesRepresentativeStates() {
@@ -175,6 +332,10 @@ class GalleryScreenTest {
         compose.waitUntil(10_000) { File(context.cacheDir, "alpine.png").exists() }
         compose.waitForIdle()
         capture("selected")
+        compose.onNodeWithTag("grid-density").performClick()
+        capture("dense")
+        compose.onNodeWithTag("grid-density").performClick()
+        compose.onNodeWithTag("grid-density").performClick()
         compose.onNodeWithTag("photo-grid").performScrollToIndex(3)
         compose.onNodeWithContentDescription("Details for Quiet dunes.jpg").performScrollTo().performClick()
         compose.onNodeWithText("Watch storage is full. Free some space, then retry.").performScrollTo().assertIsDisplayed()

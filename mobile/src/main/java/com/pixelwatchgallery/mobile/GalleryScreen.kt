@@ -1,9 +1,12 @@
 package com.pixelwatchgallery.mobile
 
 import android.text.format.Formatter
+import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.shape.CircleShape
@@ -13,10 +16,12 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -28,10 +33,13 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
@@ -39,7 +47,26 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Precision
 import coil.size.Scale
+import com.pixelwatchgallery.shared.GridDensityState
+import com.pixelwatchgallery.shared.R as SharedR
+import com.pixelwatchgallery.shared.densityScale
+import com.pixelwatchgallery.shared.pinchDensity
+import com.pixelwatchgallery.shared.rememberAnimationsRemoved
+import com.pixelwatchgallery.shared.update.UpdatePhase
+import com.pixelwatchgallery.shared.update.UpdateState
+import com.pixelwatchgallery.shared.update.actionable
+import com.pixelwatchgallery.shared.update.updateActionLabel
+import com.pixelwatchgallery.shared.update.updateErrorText
 import kotlinx.coroutines.launch
+
+/** Narrowest photo at each density; the column count follows from the window width. */
+private val PHOTO_WIDTHS = listOf(148.dp, 104.dp, 76.dp)
+
+internal fun photoColumns(window: Dp, level: Int, largeText: Boolean): Int {
+    val narrowest = if (level == 0 && largeText) 180.dp else PHOTO_WIDTHS[level]
+    val spacing = if (level == 0) 12.dp else 6.dp
+    return ((window - 32.dp + spacing) / (narrowest + spacing)).toInt().coerceAtLeast(1)
+}
 
 @Composable
 internal fun GalleryScreen(
@@ -49,13 +76,22 @@ internal fun GalleryScreen(
     onRetry: (String) -> Unit,
     onRemove: (String) -> Unit,
     onNoticeDismiss: () -> Unit = {},
-    onClearHistory: suspend (Set<String>) -> Boolean = { false }
+    onClearHistory: suspend (Set<String>) -> Boolean = { false },
+    onRetryMany: (Set<String>) -> Unit = {},
+    onRemoveMany: (Set<String>) -> Unit = {},
+    initialDensity: Int = 0,
+    onDensity: (Int) -> Unit = {},
+    update: UpdateState = UpdateState(),
+    onUpdate: () -> Unit = {},
+    onTransferDismiss: () -> Unit = {}
 ) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var detailId by rememberSaveable { mutableStateOf<String?>(null) }
     var historyIds by rememberSaveable { mutableStateOf<List<String>?>(null) }
     var clearing by remember { mutableStateOf(false) }
     var clearFailed by rememberSaveable { mutableStateOf(false) }
+    // Empty means the gallery is browsing; ids that leave the visible tab drop out on their own.
+    var picked by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(state.notice) {
@@ -63,37 +99,52 @@ internal fun GalleryScreen(
     }
     val selectedGrid = rememberLazyGridState()
     val sentGrid = rememberLazyGridState()
-    LaunchedEffect(state.transferId, state.progress != null) {
-        // Inserting a keyed summary otherwise preserves the old thumbnail anchor below it.
-        // Move once per batch, never on every receipt or progress update.
-        if (state.progress != null) {
-            selectedGrid.scrollToItem(0)
-            sentGrid.scrollToItem(0)
-        }
-    }
+    val grid = if (selectedTab == 0) selectedGrid else sentGrid
     val visible = if (selectedTab == 0) state.selected else state.sent
+    val selection = remember(picked, visible) { visible.filter { it.id in picked } }
+    val selecting = selection.isNotEmpty()
+    BackHandler(selecting) { picked = emptyList() }
+    val selectTab: (Int) -> Unit = { selectedTab = it; picked = emptyList() }
+    val haptics = LocalHapticFeedback.current
+    val reducedMotion = rememberAnimationsRemoved()
+    val density = remember { GridDensityState(initialDensity, PHOTO_WIDTHS.size, scope) }
+    val densityChanged = {
+        onDensity(density.level)
+        haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+    }
+    val largeText = LocalDensity.current.fontScale > 1.3f
+    val gridWidth = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() }
+    val columns = remember(gridWidth, largeText) { { level: Int -> photoColumns(gridWidth, level, largeText) } }
     val windowHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
     val compactHeight = windowHeight < 480.dp
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))) {
+                val selectionBar = @Composable { SelectionBar(compactHeight, selection.size,
+                    retryable = selection.count(state::canRetry), removable = selection.count(state::canRemove),
+                    onClose = { picked = emptyList() },
+                    onRetry = { onRetryMany(selection.filter(state::canRetry).map { it.id }.toSet()); picked = emptyList() },
+                    onRemove = { onRemoveMany(selection.filter(state::canRemove).map { it.id }.toSet()); picked = emptyList() }) }
+                // Only the title row changes, so the tabs and the photo being held stay put.
                 if (compactHeight) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                    if (selecting) selectionBar() else Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text(stringResource(R.string.app_name), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        GalleryTabs(state, selectedTab, { selectedTab = it }, Modifier.weight(1.5f))
+                        GalleryTabs(state, selectedTab, selectTab, Modifier.weight(1.5f))
+                        DensityButton { if (density.cycle(grid, columns, reducedMotion)) densityChanged() }
                         FilledTonalIconButton(onClick = onAdd, enabled = !state.busy, modifier = Modifier.size(48.dp).testTag("add-photos")) {
                             GalleryIcon(R.drawable.ic_add, stringResource(R.string.add_photos))
                         }
                     }
                 } else {
-                    Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+                    if (selecting) selectionBar() else Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(stringResource(R.string.app_name), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        if (LocalDensity.current.fontScale > 1.3f) {
+                        DensityButton { if (density.cycle(grid, columns, reducedMotion)) densityChanged() }
+                        if (largeText) {
                             FilledTonalIconButton(onClick = onAdd, enabled = !state.busy, modifier = Modifier.size(48.dp).testTag("add-photos")) {
                                 GalleryIcon(R.drawable.ic_add, stringResource(R.string.add_photos))
                             }
@@ -105,47 +156,51 @@ internal fun GalleryScreen(
                             }
                         }
                     }
-                    GalleryTabs(state, selectedTab, { selectedTab = it })
+                    GalleryTabs(state, selectedTab, selectTab)
                 }
+                state.progress?.takeIf { it.count > 0 }?.let { TransferSummary(it, state.transferId, compactHeight, onTransferDismiss) }
+                if (update.needsAttention && !state.busy) UpdateCapsule(update, onUpdate)
             }
         },
         bottomBar = {
-            if (selectedTab == 0 && state.showSendBar) SendBar(state, compactHeight, onSend)
+            if (selectedTab == 0 && state.showSendBar && !selecting) SendBar(state, compactHeight, onSend)
         }
     ) { padding ->
-        LazyVerticalGrid(columns = GridCells.Adaptive(if (LocalDensity.current.fontScale > 1.3f) 180.dp else 148.dp),
-            state = if (selectedTab == 0) selectedGrid else sentGrid,
-            modifier = Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).testTag("photo-grid"),
-            contentPadding = PaddingValues(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            if (selectedTab == 1 && state.sent.isNotEmpty()) {
-                item(key = "clear-history", span = { GridItemSpan(maxLineSpan) }) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        TextButton(enabled = !state.busy && !clearing, onClick = {
-                            historyIds = state.sent.map { it.id }; clearFailed = false
-                        }, modifier = Modifier.heightIn(min = 48.dp).testTag("clear-history")) {
-                            Text(stringResource(R.string.clear_history))
+        val dense = density.level > 0
+        Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)
+            .pinchDensity(density, grid, reducedMotion, columns, densityChanged)) {
+            LazyVerticalGrid(columns = GridCells.Fixed(columns(density.level)),
+                state = grid,
+                modifier = Modifier.fillMaxSize().densityScale(density).testTag("photo-grid"),
+                contentPadding = PaddingValues(16.dp), horizontalArrangement = Arrangement.spacedBy(if (dense) 6.dp else 12.dp),
+                verticalArrangement = Arrangement.spacedBy(if (dense) 6.dp else 16.dp)) {
+                if (selectedTab == 1 && state.sent.isNotEmpty()) {
+                    item(key = "clear-history", span = { GridItemSpan(maxLineSpan) }) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            TextButton(enabled = !state.busy && !clearing, onClick = {
+                                historyIds = state.sent.map { it.id }; clearFailed = false
+                            }, modifier = Modifier.heightIn(min = 48.dp).testTag("clear-history")) {
+                                Text(stringResource(R.string.clear_history))
+                            }
                         }
                     }
                 }
-            }
-            state.progress?.takeIf { it.count > 0 }?.let { progress ->
-                item(key = "transfer", span = { GridItemSpan(maxLineSpan) }) { TransferSummary(progress) }
-            }
-            if (visible.isEmpty()) {
-                item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
-                    EmptyGallery(firstLaunch = state.photos.isEmpty(), sentTab = selectedTab == 1,
-                        enabled = !state.busy, onAdd = onAdd)
-                }
-            } else {
-                item(key = "hint", span = { GridItemSpan(maxLineSpan) }) {
-                    Text(stringResource(if (selectedTab == 0) R.string.selected_hint else R.string.sent_hint),
-                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 4.dp, bottom = 2.dp))
-                }
-                items(visible, key = { it.id }, contentType = { "photo" }) { photo ->
-                    PhotoCard(photo, canRetry = state.canRetry(photo),
-                        onDetails = { detailId = photo.id }, onRetry = { onRetry(photo.id) })
+                if (visible.isEmpty()) {
+                    item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
+                        EmptyGallery(firstLaunch = state.photos.isEmpty(), sentTab = selectedTab == 1,
+                            enabled = !state.busy, onAdd = onAdd)
+                    }
+                } else {
+                    item(key = "hint", span = { GridItemSpan(maxLineSpan) }) {
+                        Text(stringResource(if (selectedTab == 0) R.string.selected_hint else R.string.sent_hint),
+                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 4.dp, bottom = 2.dp))
+                    }
+                    items(visible, key = { it.id }, contentType = { GridDensityState.PHOTO_CONTENT }) { photo ->
+                        PhotoCard(photo, dense, selected = if (selecting) photo.id in picked else null,
+                            canRetry = state.canRetry(photo), onDetails = { detailId = photo.id }, onRetry = { onRetry(photo.id) },
+                            onPick = { picked = if (photo.id in picked) picked - photo.id else picked + photo.id })
+                    }
                 }
             }
         }
@@ -229,49 +284,97 @@ private fun SendButton(state: PhoneGalleryState, onSend: () -> Unit, modifier: M
 }
 
 @Composable
-private fun TransferSummary(progress: TransferProgress) {
-    var expanded by rememberSaveable { mutableStateOf(false) }
+private fun TransferSummary(progress: TransferProgress, transferId: String?, compactHeight: Boolean, onDismiss: () -> Unit) {
     val failed = progress.failed > 0
+    // A failure opens the details by itself, once; short windows keep the room for photos.
+    var expanded by rememberSaveable(transferId, failed) { mutableStateOf(failed && !compactHeight) }
     val complete = progress.phase == BatchPhase.COMPLETED
     val accent = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
-    Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = Modifier.fillMaxWidth().testTag("transfer-summary")) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Box(Modifier.size(40.dp).background(accent.copy(alpha = 0.12f), CircleShape), contentAlignment = Alignment.Center) {
-                    GalleryIcon(if (complete) R.drawable.ic_check else if (failed) R.drawable.ic_error else R.drawable.ic_watch, null, tint = accent)
-                }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(stringResource(R.string.transfer_title), style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(stringResource(phaseLabel(progress.phase)), style = MaterialTheme.typography.titleSmall,
-                        color = accent, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                }
-                IconButton(onClick = { expanded = !expanded }, modifier = Modifier.size(48.dp)) {
-                    GalleryIcon(R.drawable.ic_expand, stringResource(if (expanded) R.string.hide_transfer_details else R.string.show_transfer_details),
-                        Modifier.size(20.dp).graphicsLayer { rotationZ = if (expanded) 180f else 0f })
-                }
-            }
-            if (progress.percent == null && !complete && progress.phase != BatchPhase.FAILED) {
-                LinearProgressIndicator(Modifier.fillMaxWidth().testTag("transfer-indeterminate"), color = accent)
-            } else if (progress.percent != null) {
-                LinearProgressIndicator(progress = { progress.percent / 100f }, modifier = Modifier.fillMaxWidth(), color = accent)
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(pluralStringResource(R.plurals.received_count, progress.count, progress.received, progress.count), Modifier.weight(1f),
+    val percent = progress.percent
+    StatusCapsule(title = stringResource(phaseLabel(progress.phase)), accent = accent,
+        progress = when {
+            complete -> CapsuleProgress.Done(R.drawable.ic_check)
+            failed -> CapsuleProgress.Done(R.drawable.ic_error)
+            percent == null -> CapsuleProgress.Unknown
+            else -> CapsuleProgress.Known(percent / 100f)
+        },
+        expanded = expanded, onToggle = { expanded = !expanded },
+        toggleLabel = stringResource(if (expanded) R.string.hide_transfer_details else R.string.show_transfer_details),
+        modifier = Modifier.testTag("transfer-summary"),
+        supporting = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(pluralStringResource(R.plurals.received_count, progress.count, progress.received, progress.count),
                     style = MaterialTheme.typography.bodySmall)
-                progress.percent?.let { Text(stringResource(R.string.received_percent, it),
-                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                percent?.let { Text(stringResource(R.string.received_percent, it),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
-            if (failed) Text(pluralStringResource(R.plurals.failed_count, progress.failed, progress.failed), style = MaterialTheme.typography.bodySmall, color = accent)
-            if (expanded) {
-                val context = LocalContext.current
-                Text(progress.totalBytes?.let { stringResource(R.string.received_bytes,
-                    Formatter.formatShortFileSize(context, progress.confirmedBytes), Formatter.formatShortFileSize(context, it)) }
-                    ?: stringResource(R.string.unknown_total), style = MaterialTheme.typography.bodySmall)
-                Text(stringResource(R.string.receipt_hint), style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+        },
+        action = if (complete) { {
+            IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp).testTag("dismiss-transfer")) {
+                GalleryIcon(R.drawable.ic_close, stringResource(R.string.dismiss_transfer), Modifier.size(20.dp))
             }
+        } } else null) {
+        if (failed) Text(pluralStringResource(R.plurals.failed_count, progress.failed, progress.failed),
+            style = MaterialTheme.typography.bodySmall, color = accent)
+        val context = LocalContext.current
+        Text(progress.totalBytes?.let { stringResource(R.string.received_bytes,
+            Formatter.formatShortFileSize(context, progress.confirmedBytes), Formatter.formatShortFileSize(context, it)) }
+            ?: stringResource(R.string.unknown_total), style = MaterialTheme.typography.bodySmall)
+        Text(stringResource(R.string.receipt_hint), style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun UpdateCapsule(update: UpdateState, onUpdate: () -> Unit) {
+    var expanded by rememberSaveable(update.error) { mutableStateOf(update.error != null) }
+    val accent = if (update.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+    val context = LocalContext.current
+    val running = update.phase == UpdatePhase.DOWNLOADING || update.phase == UpdatePhase.INSTALLING
+    StatusCapsule(title = stringResource(R.string.update_title, update.version.orEmpty()), accent = accent,
+        progress = update.progress?.let { CapsuleProgress.Known(it) } ?: if (running) CapsuleProgress.Unknown
+            else CapsuleProgress.Done(if (update.error != null) R.drawable.ic_error else R.drawable.ic_refresh),
+        expanded = expanded, onToggle = { expanded = !expanded },
+        toggleLabel = stringResource(if (expanded) R.string.hide_update_details else R.string.show_update_details),
+        modifier = Modifier.testTag("update-capsule"),
+        supporting = if (running) { { Text(updateActionLabel(update), style = MaterialTheme.typography.bodySmall) } } else null,
+        action = if (update.actionable) { {
+            TextButton(onClick = onUpdate, modifier = Modifier.heightIn(min = 48.dp).testTag("update-action")) {
+                Text(stringResource(when {
+                    update.phase == UpdatePhase.READY -> R.string.update_install
+                    update.phase == UpdatePhase.FAILED -> R.string.retry
+                    else -> R.string.update_download
+                }))
+            }
+        } } else null) {
+        update.error?.let { Text(stringResource(updateErrorText(it)), style = MaterialTheme.typography.bodySmall, color = accent) }
+        Text(stringResource(R.string.update_details, Formatter.formatShortFileSize(context, update.sizeBytes)),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun DensityButton(onClick: () -> Unit) {
+    IconButton(onClick = onClick, modifier = Modifier.size(48.dp).testTag("grid-density")) {
+        GalleryIcon(SharedR.drawable.ic_grid, stringResource(SharedR.string.change_grid_size), Modifier.size(22.dp),
+            MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun SelectionBar(compact: Boolean, count: Int, retryable: Int, removable: Int, onClose: () -> Unit, onRetry: () -> Unit, onRemove: () -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = if (compact) 56.dp else 68.dp).padding(horizontal = 8.dp).testTag("selection-bar"),
+        verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = onClose, modifier = Modifier.size(48.dp)) {
+            GalleryIcon(R.drawable.ic_close, stringResource(R.string.stop_selecting))
+        }
+        Text(pluralStringResource(R.plurals.photos_selected, count, count), Modifier.weight(1f).padding(start = 8.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.titleMedium)
+        if (retryable > 0) TextButton(onClick = onRetry, modifier = Modifier.heightIn(min = 48.dp).testTag("retry-picked")) {
+            Text(stringResource(R.string.retry))
+        }
+        TextButton(onClick = onRemove, enabled = removable > 0, modifier = Modifier.heightIn(min = 48.dp).testTag("remove-picked")) {
+            Text(stringResource(R.string.remove_count, removable))
         }
     }
 }
@@ -306,22 +409,41 @@ private fun EmptyGallery(firstLaunch: Boolean, sentTab: Boolean, enabled: Boolea
     }
 }
 
+/** [selected] is null while browsing. Tap opens or toggles; holding starts a selection. */
 @Composable
-private fun PhotoCard(photo: TransferPhoto, canRetry: Boolean, onDetails: () -> Unit, onRetry: () -> Unit) {
-    Card(shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        modifier = Modifier.testTag("photo-${photo.id}")) {
+private fun PhotoCard(photo: TransferPhoto, dense: Boolean, selected: Boolean?, canRetry: Boolean,
+    onDetails: () -> Unit, onRetry: () -> Unit, onPick: () -> Unit) {
+    val shape = RoundedCornerShape(if (dense) 12.dp else 20.dp)
+    val selecting = selected != null
+    val status = stringResource(statusLabel(photo.state))
+    Card(shape = shape, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        modifier = Modifier.testTag("photo-${photo.id}")
+            .then(if (selected == true) Modifier.border(3.dp, MaterialTheme.colorScheme.primary, shape) else Modifier)
+            .semantics {
+                if (selected != null) this.selected = selected
+                // A dense tile shows only the picture, so speak what the large card spells out.
+                if (dense) { contentDescription = photo.name; stateDescription = status }
+            }
+            .clip(shape).combinedClickable(onClickLabel = stringResource(if (selecting) R.string.toggle_selection else R.string.photo_details),
+                onLongClickLabel = stringResource(R.string.toggle_selection), onLongClick = onPick,
+                onClick = if (selecting) onPick else onDetails)) {
         Box(Modifier.fillMaxWidth().aspectRatio(1f)) {
             PhotoPreview(photo)
-            FilledIconButton(onClick = onDetails, modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).size(48.dp),
+            if (selected == true) Box(Modifier.align(Alignment.TopStart).padding(8.dp).size(24.dp)
+                .background(MaterialTheme.colorScheme.primary, CircleShape), contentAlignment = Alignment.Center) {
+                GalleryIcon(R.drawable.ic_check, null, Modifier.size(16.dp), MaterialTheme.colorScheme.onPrimary)
+            }
+            if (dense) StatusBadge(photo.state, Modifier.align(Alignment.BottomEnd).padding(6.dp))
+            else if (!selecting) FilledIconButton(onClick = onDetails, modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).size(48.dp),
                 colors = IconButtonDefaults.filledIconButtonColors(containerColor = Color(0xE619211C), contentColor = Color.White)) {
                 GalleryIcon(R.drawable.ic_more, stringResource(R.string.photo_options, photo.name))
             }
         }
-        Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (!dense) Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(photo.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
             Text(formatSize(photo.sizeBytes), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             PhotoStatus(photo.state)
-            if (photo.state == TransferState.FAILED) {
+            if (photo.state == TransferState.FAILED && !selecting) {
                 val retryDescription = stringResource(R.string.retry_photo, photo.name)
                 TextButton(onClick = onRetry, enabled = canRetry, modifier = Modifier.heightIn(min = 48.dp)
                     .testTag("retry-${photo.id}").semantics { contentDescription = retryDescription }, contentPadding = PaddingValues(horizontal = 0.dp)) {
@@ -334,12 +456,24 @@ private fun PhotoCard(photo: TransferPhoto, canRetry: Boolean, onDetails: () -> 
     }
 }
 
+/** Ready and received photos need no badge: their tab already says so. */
+@Composable
+private fun StatusBadge(state: TransferState, modifier: Modifier) {
+    if (state == TransferState.IDLE || state == TransferState.CONFIRMED) return
+    val failed = state == TransferState.FAILED
+    Box(modifier.size(24.dp).background(if (failed) MaterialTheme.colorScheme.errorContainer else Color(0xE619211C), CircleShape),
+        contentAlignment = Alignment.Center) {
+        GalleryIcon(if (failed) R.drawable.ic_error else R.drawable.ic_watch, null, Modifier.size(16.dp),
+            if (failed) MaterialTheme.colorScheme.onErrorContainer else Color.White)
+    }
+}
+
 @Composable
 private fun PhotoPreview(photo: TransferPhoto) {
     val context = LocalContext.current
     var failed by remember(photo.uri) { mutableStateOf(false) }
     val request = remember(context, photo.uri) {
-        ImageRequest.Builder(context).data(photo.uri).precision(Precision.EXACT).scale(Scale.FIT).crossfade(false).build()
+        ImageRequest.Builder(context).data(photo.uri).precision(Precision.INEXACT).scale(Scale.FIT).crossfade(false).build()
     }
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerHigh), contentAlignment = Alignment.Center) {
         AsyncImage(model = request, contentDescription = null, contentScale = ContentScale.Crop,

@@ -61,4 +61,18 @@
     <string name="clear_history_explanation">Only these delivery records will be removed. Photos on your phone and watch will stay.</string>
     <string name="clear_history_failed">Could not clear history. Your records are still available. Try again when no transfer is running.</string>
     <string name="cancel">Cancel</string>
+    <plurals name="photos_selected">
+        <item quantity="one">%1$d selected</item>
+        <item quantity="other">%1$d selected</item>
+    </plurals>
+    <string name="dismiss_transfer">Dismiss</string>
+    <string name="toggle_selection">Select photo</string>
+    <string name="stop_selecting">Stop selecting</string>
+    <string name="remove_count">Remove · %1$d</string>
+    <string name="update_title">Version %1$s</string>
+    <string name="update_download">Download</string>
+    <string name="update_install">Install</string>
+    <string name="update_details">%1$s from GitHub. Your photos and history stay. The watch app updates itself separately.</string>
+    <string name="show_update_details">Show update details</string>
+    <string name="hide_update_details">Hide update details</string>
 </resources>

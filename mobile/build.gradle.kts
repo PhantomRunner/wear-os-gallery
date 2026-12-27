@@ -6,20 +6,17 @@ android {
         applicationId = "com.pixelwatchgallery"
         minSdk = 26
         targetSdk = 36
-        versionCode = 4
-        versionName = "0.5"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
-    // Both modules use Gradle's same ~/.android/debug.keystore.
+    // The version and the "gallery" key are set once for both apps in the root build file.
     buildTypes {
-        debug { signingConfig = signingConfigs.getByName("debug") }
+        debug { signingConfig = signingConfigs.getByName("gallery") }
         create("optimized") {
             initWith(getByName("release"))
             isDebuggable = false
             isMinifyEnabled = true
             isShrinkResources = true
-            // Personal updates must use the same certificate as the installed debug APKs.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("gallery")
             matchingFallbacks += listOf("release")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
         }

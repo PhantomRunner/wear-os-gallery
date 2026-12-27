@@ -1,0 +1,24 @@
+# Publishes 0.6.0 on 28 December 2026. The second start is a spare, because GitHub sometimes skips one.
+# Delete this file afterwards: pushes to main publish the versions that follow.
+name: Scheduled release
+
+on:
+  schedule:
+    - cron: "17 12 28 12 *"
+    - cron: "17 14 28 12 *"
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  start:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if gh release view v0.6.0 > /dev/null 2>&1; then echo "::notice::0.6.0 is already published"
+          else gh workflow run release.yml --ref main; fi

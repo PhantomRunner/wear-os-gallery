@@ -1,6 +1,24 @@
 # Pixel Watch Gallery
 
-A personal photo gallery for Pixel Watch 2 with an Android phone companion. Manually send original JPEG, PNG, and WebP photos, then browse and delete watch copies offline.
+![Two watches showing a full-screen photo and the photo grid](.github/images/hero.png)
+
+Carry your favorite photos on your wrist. Pick them on your phone and send the originals to your watch. They stay there, so you can browse them even when your phone is out of reach.
+
+Designed for Pixel Watch 2, with an Android phone companion.
+
+## On your watch
+
+| Browse | Fit more | Zoom | Tidy up |
+| :---: | :---: | :---: | :---: |
+| <img src=".github/images/watch-grid.png" width="170" alt="Watch grid with two photos per row"> | <img src=".github/images/watch-dense.png" width="170" alt="Watch grid with three photos per row"> | <img src=".github/images/watch-zoom.png" width="170" alt="Enlarged photo on the watch"> | <img src=".github/images/watch-select.png" width="170" alt="Two photos selected on the watch, with a Delete button"> |
+| Scroll the grid with a finger or the crown | Show one, two or three photos per row | Enlarge up to 3× and drag to look around | Select several photos and delete them together |
+
+- **Works offline.** Photos are stored on the watch itself.
+- **Original files.** JPEG, PNG and WebP arrive without being recompressed.
+- **Made for the crown.** Turn it to change photos, or to zoom while a photo is enlarged.
+- **Picks up where you left off.** The app reopens on the same photo or the same place in the grid.
+- **Safe to clean up.** Deleting on the watch removes only the watch copy.
+- **Updates itself.** Both apps get new versions from this repository's releases.
 
 ## Build
 

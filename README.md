@@ -20,27 +20,63 @@ Designed for Pixel Watch 2, with an Android phone companion.
 - **Safe to clean up.** Deleting on the watch removes only the watch copy.
 - **Updates itself.** Both apps get new versions from this repository's releases.
 
-## Build
+## Get started
 
-Requires JDK 17 and Android SDK 36.
+You need a watch with Wear OS 3 or later, paired with a phone on Android 8 or later that has Google Play services.
 
-```bash
-./gradlew :mobile:assembleOptimized :wear:assembleOptimized
-```
+### Install
 
-For debug builds, replace `assembleOptimized` with `assembleDebug`.
-
-## Install
-
-Enable debugging and connect your phone and watch through ADB.
+1. Download the latest `mobile` and `wear` APKs from [Releases](https://github.com/PhantomRunner/wear-os-gallery/releases).
+2. Enable debugging on both devices and connect them through [ADB](https://developer.android.com/tools/adb).
+3. Install each app, replacing the serials with those from `adb devices -l` and the file names with yours:
 
 ```bash
 adb devices -l
-adb -s PHONE_SERIAL install -r mobile/build/outputs/apk/optimized/mobile-optimized.apk
-adb -s WATCH_SERIAL install -r wear/build/outputs/apk/optimized/wear-optimized.apk
+adb -s PHONE_SERIAL install -r mobile.apk
+adb -s WATCH_SERIAL install -r wear.apk
 ```
 
-Replace the serial placeholders with your devices from `adb devices -l`. Build both apps with the same signing key. Updates using `install -r` keep existing app data.
+If you have version 0.4, [uninstall it first](#updates). Later versions install over each other and keep your photos.
+
+### Send your first photos
+
+<img src=".github/images/phone.png" width="170" align="right" alt="Phone app with six photos ready to send">
+
+1. Open Pixel Watch Gallery on both devices.
+2. On your phone, tap **Add photos** and choose your favorites.
+3. Tap **Send to Watch**. Nothing is sent until you do.
+4. Keep the devices connected until each photo shows **Received**.
+
+The photos are now in the watch gallery. If one couldn't be sent, retry it from the **Selected** tab.
+
+<br clear="right">
+
+## Controls
+
+### Watch
+
+| Action | Grid | Open photo |
+| --- | --- | --- |
+| Tap | Open the photo | Show or hide **Delete** |
+| Double-tap | | Zoom in or out |
+| Hold | Start selecting photos | |
+| Swipe | Scroll | Change photo |
+| Pinch | Change photos per row | Zoom |
+| Turn the crown | Scroll | Change photo, or zoom while enlarged |
+
+The grid button changes the number of photos per row with one tap, and **Select** starts a selection without holding. The crown goes around in a circle: after the last photo comes the first.
+
+### Phone
+
+- Tap a photo for its details, or hold it to select several to remove or retry.
+- Pinch the grid or tap the grid button to change the photo size.
+- **Sent → Clear history** removes delivery records and keeps your photos.
+
+### Keyboard
+
+`+` and `-` change the grid size on both devices. In an open photo on the watch they zoom, the arrows change the photo, Enter shows its actions, and Delete asks before removing it.
+
+Motion is skipped when animations are turned off in system settings.
 
 ## Updates
 
@@ -58,6 +94,16 @@ Google Play Protect may show its own screen before installing a build it hasn't 
 
 Android never updates an app across signing keys. An app signed with a different key has to be uninstalled first, which also removes its photos and history, so keep one key for every release. Version 0.4 used a key that no longer exists: uninstall it from both devices before installing a newer version.
 
+## Build
+
+Requires JDK 17 and Android SDK 36.
+
+```bash
+./gradlew :mobile:assembleOptimized :wear:assembleOptimized
+```
+
+For debug builds, replace `assembleOptimized` with `assembleDebug`.
+
 ## Releasing
 
 Every push of app code to `main` publishes the next version: GitHub Actions runs the unit tests, builds both apps, signs them, checks the signatures and creates the release. Installed apps then update to it. Changes only to tests, documentation or workflows publish nothing.
@@ -74,18 +120,3 @@ GitHub needs the key once, under **Settings → Secrets and variables → Action
 | --- | --- |
 | `KEYSTORE_BASE64` | `[Convert]::ToBase64String([IO.File]::ReadAllBytes("$HOME\.android\pixel-watch-gallery\release.jks")) \| Set-Clipboard` |
 | `KEYSTORE_PASSWORD` | `(Get-Content "$HOME\.android\pixel-watch-gallery\signing.properties") -match '^password=' -replace '^password=' \| Set-Clipboard` |
-
-## Use
-
-1. Open both apps.
-2. Select photos on your phone and tap **Send to Watch**.
-3. Wait for confirmation, then open the watch gallery.
-4. Tap a photo to view it, swipe to browse, or choose **Delete** to remove only the watch copy.
-
-Pinch the grid on either device to show more or fewer photos per row; the grid button does the same with one tap.
-
-On the watch, pinch or double-tap a photo to zoom and drag to pan. Turn the crown to cycle through photos, wrapping at either end. While a photo is enlarged, the crown zooms instead. Hold a photo in the grid, or tap **Select**, to delete several.
-
-On your phone, tap a photo for its details or hold it to select several to remove or retry. **Sent → Clear history** removes delivery records while keeping your photos.
-
-With a keyboard: `+` and `-` change the grid size or zoom, arrows change the photo, Enter shows its actions, and Delete asks before removing it. Motion is skipped when animations are turned off in system settings.

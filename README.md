@@ -6,6 +6,8 @@ Carry your favorite photos on your wrist. Pick them on your phone and send the o
 
 Designed for Pixel Watch 2, with an Android phone companion.
 
+[**Download**](https://github.com/PhantomRunner/wear-os-gallery/releases) · [Get started](#get-started) · [Controls](#controls) · [Build](#build)
+
 ## On your watch
 
 | Browse | Fit more | Zoom | Tidy up |
@@ -96,13 +98,21 @@ Android never updates an app across signing keys. An app signed with a different
 
 ## Build
 
-Requires JDK 17 and Android SDK 36.
+Requires JDK 17 or 21 and Android SDK 36.
 
 ```bash
 ./gradlew :mobile:assembleOptimized :wear:assembleOptimized
 ```
 
-For debug builds, replace `assembleOptimized` with `assembleDebug`.
+The APKs appear in `mobile/build/outputs/apk/optimized/` and `wear/build/outputs/apk/optimized/`. For debug builds, replace `assembleOptimized` with `assembleDebug`. To run the unit tests, use `./gradlew testDebugUnitTest`.
+
+Sign both apps with the same key: the watch accepts photos only from a phone app signed like itself.
+
+| Module | Contents |
+| --- | --- |
+| `wear` | Watch gallery, photo viewer and receiver |
+| `mobile` | Phone app for choosing and sending photos |
+| `shared` | Transfer protocol, photo storage, grid gestures and updater |
 
 ## Releasing
 

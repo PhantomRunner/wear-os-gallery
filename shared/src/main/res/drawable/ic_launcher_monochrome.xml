@@ -1,0 +1,8 @@
+<!-- Android tints this one shape for themed icons. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#FFFFFFFF" android:pathData="M42.2,29.5L43.6,25.5Q44.4,23 46.8,23H61.2Q63.6,23 64.4,25.5L65.8,29.5A27.5,27.5 0,0 0,42.2 29.5ZM42.2,78.5L43.6,82.5Q44.4,85 46.8,85H61.2Q63.6,85 64.4,82.5L65.8,78.5A27.5,27.5 0,0 1,42.2 78.5Z"/>
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="3.5" android:pathData="M54,31a23,23 0,1 1,0 46a23,23 0,1 1,0 -46z"/>
+    <path android:fillColor="#FFFFFFFF" android:pathData="M62.5,40a3.8,3.8 0,1 1,0 7.6a3.8,3.8 0,1 1,0 -7.6z"/>
+    <path android:fillColor="#FFFFFFFF" android:pathData="M37.3,62L45,50Q46.4,48 47.8,50L53.5,58.3L59.5,54.6Q61,53.6 62.5,54.6L71.3,61A18.5,18.5 0,0 1,37.3 62Z"/>
+</vector>

@@ -66,6 +66,8 @@ private fun GalleryRoute(repository: TransferRepository, updates: UpdateReposito
         initialDensity = remember { preferences.getInt("density", 0) },
         onDensity = { preferences.edit { putInt("density", it) } },
         update = update, onUpdate = { updates.advance(context) },
+        version = remember(context) { context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty() },
+        onCheckUpdate = updates::download,
         onTransferDismiss = {
             dismissed = batch?.id
             preferences.edit { putString("dismissed_transfer", batch?.id) }

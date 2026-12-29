@@ -167,6 +167,17 @@ class GalleryScreenTest {
         compose.onNodeWithText("1 photo couldn’t be sent. Retry from Selected.").assertDoesNotExist()
     }
 
+    @Test fun settingsAlwaysOfferAnUpdateCheck() {
+        var checks = 0
+        compose.setContent { GalleryTheme {
+            GalleryScreen(PhoneGalleryState(emptyList()), {}, {}, {}, {}, version = "1.2.3", onCheckUpdate = { checks++ })
+        } }
+        compose.onNodeWithTag("settings").performClick()
+        compose.onNodeWithText("Installed version 1.2.3").assertIsDisplayed()
+        compose.onNodeWithTag("settings-update-action").performClick()
+        compose.runOnIdle { assertEquals(1, checks) }
+    }
+
     private fun photos(count: Int) = List(count) { photo("p$it") }
 
     private fun width(id: String) = compose.onNodeWithTag("photo-$id").fetchSemanticsNode().boundsInRoot.width

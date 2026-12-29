@@ -76,7 +76,7 @@ class UpdateRepository private constructor(private val context: Context) {
         }
     }
 
-    /** Explicit retry or a tap on "Download": metered data is the user's choice here. */
+    /** A manual check, a retry or a tap on "Download": metered data is the user's choice here. */
     fun download() { scope.launch { refresh(checkNetwork = true, force = true) } }
 
     fun install() { scope.launch { exclusive { installReady() } } }

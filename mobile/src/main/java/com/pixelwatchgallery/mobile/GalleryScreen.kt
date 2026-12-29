@@ -41,6 +41,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import coil.compose.AsyncImage
@@ -83,6 +84,8 @@ internal fun GalleryScreen(
     onDensity: (Int) -> Unit = {},
     update: UpdateState = UpdateState(),
     onUpdate: () -> Unit = {},
+    version: String = "",
+    onCheckUpdate: () -> Unit = {},
     onTransferDismiss: () -> Unit = {}
 ) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
@@ -90,6 +93,7 @@ internal fun GalleryScreen(
     var historyIds by rememberSaveable { mutableStateOf<List<String>?>(null) }
     var clearing by remember { mutableStateOf(false) }
     var clearFailed by rememberSaveable { mutableStateOf(false) }
+    var settings by rememberSaveable { mutableStateOf(false) }
     // Empty means the gallery is browsing; ids that leave the visible tab drop out on their own.
     var picked by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
     val scope = rememberCoroutineScope()
@@ -137,24 +141,19 @@ internal fun GalleryScreen(
                         FilledTonalIconButton(onClick = onAdd, enabled = !state.busy, modifier = Modifier.size(48.dp).testTag("add-photos")) {
                             GalleryIcon(R.drawable.ic_add, stringResource(R.string.add_photos))
                         }
+                        SettingsButton { settings = true }
                     }
                 } else {
                     if (selecting) selectionBar() else Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(stringResource(R.string.app_name), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge,
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        // Small enough to stay on one line beside three buttons on a narrow phone with bold text.
+                        Text(stringResource(R.string.app_name), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge.copy(fontSize = 18.sp),
                             fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         DensityButton { if (density.cycle(grid, columns, reducedMotion)) densityChanged() }
-                        if (largeText) {
-                            FilledTonalIconButton(onClick = onAdd, enabled = !state.busy, modifier = Modifier.size(48.dp).testTag("add-photos")) {
-                                GalleryIcon(R.drawable.ic_add, stringResource(R.string.add_photos))
-                            }
-                        } else {
-                            TextButton(onClick = onAdd, enabled = !state.busy, modifier = Modifier.heightIn(min = 48.dp).testTag("add-photos")) {
-                                GalleryIcon(R.drawable.ic_add, null, Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(stringResource(R.string.add_photos))
-                            }
+                        FilledTonalIconButton(onClick = onAdd, enabled = !state.busy, modifier = Modifier.size(48.dp).testTag("add-photos")) {
+                            GalleryIcon(R.drawable.ic_add, stringResource(R.string.add_photos))
                         }
+                        SettingsButton { settings = true }
                     }
                     GalleryTabs(state, selectedTab, selectTab)
                 }
@@ -211,6 +210,7 @@ internal fun GalleryScreen(
             onDismiss = { detailId = null }, onRetry = { onRetry(photo.id); detailId = null },
             onRemove = { onRemove(photo.id); detailId = null })
     }
+    if (settings) SettingsSheet(version, update, state.busy, onCheckUpdate, onUpdate, onDismiss = { settings = false })
     historyIds?.let { ids ->
         AlertDialog(onDismissRequest = { if (!clearing) historyIds = null },
             title = { Text(pluralStringResource(R.plurals.clear_history_title, ids.size, ids.size)) },

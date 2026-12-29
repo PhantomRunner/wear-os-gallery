@@ -82,7 +82,7 @@ Motion is skipped when animations are turned off in system settings.
 
 ## Updates
 
-Both apps update themselves from this repository's GitHub releases. Each checks when opened (at most every six hours) and once a day in the background on an unmetered network; the watch also waits for its charger. Downloads start automatically on unmetered networks and after a tap on metered ones.
+Both apps update themselves from this repository's GitHub releases. Each checks when opened (at most every six hours) and once a day in the background on an unmetered network; the watch also waits for its charger. Downloads start automatically on unmetered networks and after a tap on metered ones. On the phone, the gear button opens Settings with the installed version and **Check for updates**; a manual check downloads a newer version even on a metered network.
 
 The first update asks you to allow installs from Pixel Watch Gallery and to confirm. On Android 12 and later, following updates can install by themselves while the app is closed. If your watch has no screen for that permission, grant it once:
 

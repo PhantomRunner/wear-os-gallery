@@ -75,4 +75,12 @@
     <string name="update_details">%1$s from GitHub. Your photos and history stay. The watch app updates itself separately.</string>
     <string name="show_update_details">Show update details</string>
     <string name="hide_update_details">Hide update details</string>
+    <string name="settings">Settings</string>
+    <string name="installed_version">Installed version %1$s</string>
+    <string name="check_updates">Check for updates</string>
+    <string name="checking_updates">Checking GitHub releases…</string>
+    <string name="up_to_date">You have the latest version.</string>
+    <string name="update_found">Version %1$s is available.</string>
+    <string name="check_failed">Couldn’t check for updates. Check the connection and retry.</string>
+    <string name="updates_hint">The app also checks on its own. The watch app updates itself separately.</string>
 </resources>
